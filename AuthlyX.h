@@ -1,7 +1,14 @@
 // AuthlyX C++ SDK Version 3.1
 #pragma once
-#if (defined(_MSVC_LANG) && _MSVC_LANG < 201703L) || (!defined(_MSVC_LANG) && __cplusplus < 201703L)
-#error "AuthlyX.h needs C++17 or newer. In Visual Studio open Project > Properties > C/C++ > Language and set C++ Language Standard to ISO C++17 or newer."
+#if defined(_MSC_VER) && !defined(__clang__) && _MSC_VER < 1900
+#error "AuthlyX.h needs Visual Studio 2015 or newer."
+#elif !defined(_MSC_VER) && __cplusplus < 201103L
+#error "AuthlyX.h needs C++11 or newer. Add -std=c++11 or newer to your compiler flags."
+#endif
+#if defined(_MSVC_LANG) && _MSVC_LANG > __cplusplus
+#define AUTHLYX_CPLUSPLUS _MSVC_LANG
+#else
+#define AUTHLYX_CPLUSPLUS __cplusplus
 #endif
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -20,14 +27,12 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
-#include <filesystem>
 #include <functional>
 #include <future>
 #include <initializer_list>
 #include <map>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -35,6 +40,10 @@
 #if defined(__has_include)
 #if __has_include(<version>)
 #include <version>
+#endif
+#if AUTHLYX_CPLUSPLUS >= 201703L && __has_include(<optional>)
+#include <optional>
+#define AUTHLYX_STD_OPTIONAL
 #endif
 #endif
 #if defined(__cpp_lib_jthread)
@@ -18138,6 +18147,87 @@ namespace authlyx
         stop_callback &operator=(const stop_callback &) = delete;
     };
 #endif
+#if defined(AUTHLYX_STD_OPTIONAL)
+    using std::nullopt;
+    using std::optional;
+#else
+    struct nullopt_t
+    {
+        explicit nullopt_t(int)
+        {
+        }
+    };
+    static const nullopt_t nullopt{0};
+    template <class T> class optional
+    {
+        bool has_ = false;
+        T value_ = T();
+
+      public:
+        optional()
+        {
+        }
+        optional(nullopt_t)
+        {
+        }
+        optional(const T &value) : has_(true), value_(value)
+        {
+        }
+        optional(T &&value) : has_(true), value_(std::move(value))
+        {
+        }
+        optional &operator=(nullopt_t)
+        {
+            reset();
+            return *this;
+        }
+        bool has_value() const
+        {
+            return has_;
+        }
+        explicit operator bool() const
+        {
+            return has_;
+        }
+        T &operator*()
+        {
+            return value_;
+        }
+        const T &operator*() const
+        {
+            return value_;
+        }
+        T *operator->()
+        {
+            return &value_;
+        }
+        const T *operator->() const
+        {
+            return &value_;
+        }
+        T &value()
+        {
+            if (!has_)
+                throw std::logic_error("bad optional access");
+            return value_;
+        }
+        const T &value() const
+        {
+            if (!has_)
+                throw std::logic_error("bad optional access");
+            return value_;
+        }
+        template <class U> T value_or(U &&fallback) const
+        {
+            return has_ ? value_ : static_cast<T>(std::forward<U>(fallback));
+        }
+        void reset()
+        {
+            has_ = false;
+            value_ = T();
+        }
+    };
+#endif
     using json = nlohmann::ordered_json;
     class error : public std::runtime_error
     {
@@ -18170,7 +18260,7 @@ namespace authlyx
     {
       public:
         virtual ~protected_store() = default;
-        virtual std::optional<std::string> load(const std::string &) = 0;
+        virtual optional<std::string> load(const std::string &) = 0;
         virtual void save(const std::string &, const std::string &) = 0;
         virtual void remove(const std::string &) = 0;
     };
@@ -18180,18 +18270,27 @@ namespace authlyx
         std::map<std::string, std::string> values_;
 
       public:
-        std::optional<std::string> load(const std::string &) override;
+        optional<std::string> load(const std::string &) override;
         void save(const std::string &, const std::string &) override;
         void remove(const std::string &) override;
     };
     class windows_protected_store final : public protected_store
     {
-        std::filesystem::path directory_;
-        std::filesystem::path file(const std::string &) const;
+#ifdef _WIN32
+        std::wstring directory_;
+        std::wstring file(const std::string &) const;
+#else
+        std::string directory_;
+        std::string file(const std::string &) const;
+#endif
 
       public:
-        explicit windows_protected_store(std::filesystem::path);
-        std::optional<std::string> load(const std::string &) override;
+#ifdef _WIN32
+        explicit windows_protected_store(std::wstring);
+#endif
+        explicit windows_protected_store(const std::string &);
+        explicit windows_protected_store(const char *);
+        optional<std::string> load(const std::string &) override;
         void save(const std::string &, const std::string &) override;
         void remove(const std::string &) override;
     };
@@ -18262,7 +18361,7 @@ namespace authlyx
         std::future<result> setMetadata(std::string, json, stop_token = {});
         std::future<result> checkFeature(std::string, stop_token = {});
         std::future<result> getVariable(std::string, stop_token = {});
-        std::future<result> getScript(std::string, std::optional<int> = {}, stop_token = {});
+        std::future<result> getScript(std::string, optional<int> = {}, stop_token = {});
         std::future<result> saveOfflineAccess(stop_token = {});
         bool hasAccess();
         bool hasOfflineAccess();
@@ -19076,7 +19175,7 @@ namespace authlyx
                 {
                     http_client *self;
                     std::shared_ptr<flight> current;
-                    HINTERNET connect = nullptr;
+                    HINTERNET connect;
                     ~cleanup()
                     {
                         {
@@ -19093,7 +19192,7 @@ namespace authlyx
                             std::remove(self->flights_.begin(), self->flights_.end(), current),
                             self->flights_.end());
                     }
-                } guard{this, current};
+                } guard{this, current, nullptr};
                 stop_callback<std::function<void()>> on_cancel(
                     cancel, std::function<void()>([current] { current->abort(); }));
                 auto cancelled = [&]
@@ -19327,7 +19426,7 @@ namespace authlyx
                 const std::atomic<bool> *disposed;
                 stop_token cancel;
                 http_reply reply;
-                bool oversized = false;
+                bool oversized;
             };
             static void lock(CURL *, curl_lock_data data, curl_lock_access, void *self)
             {
@@ -19398,7 +19497,7 @@ namespace authlyx
                             const std::string &body, long long timeout_ms, stop_token cancel,
                             const std::atomic<bool> &disposed)
             {
-                transfer t{&disposed, cancel};
+                transfer t{&disposed, cancel, http_reply(), false};
                 std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(),
                                                                          curl_easy_cleanup);
                 if (!curl)
@@ -19542,9 +19641,9 @@ namespace authlyx
             if (GetComputerNameW(host, &host_size))
                 for (DWORD i = 0; i < host_size; ++i)
                     name.push_back(host[i] < 0x80 ? static_cast<char>(host[i]) : '?');
-            UINT size = GetSystemFirmwareTable('RSMB', 0, nullptr, 0);
+            UINT size = GetSystemFirmwareTable(0x52534D42, 0, nullptr, 0);
             std::vector<unsigned char> raw(size);
-            if (size > 8 && GetSystemFirmwareTable('RSMB', 0, raw.data(), size) == size)
+            if (size > 8 && GetSystemFirmwareTable(0x52534D42, 0, raw.data(), size) == size)
             {
                 std::size_t length = raw[4] | raw[5] << 8 | raw[6] << 16 | static_cast<std::size_t>(raw[7]) << 24;
                 const unsigned char *p = raw.data() + 8, *end = p + (std::min)(length, raw.size() - 8);
@@ -19598,9 +19697,9 @@ namespace authlyx
         }
     }
     using namespace detail;
-    AUTHLYX_INLINE std::optional<std::string> memory_store::load(const std::string &name)
+    AUTHLYX_INLINE optional<std::string> memory_store::load(const std::string &name)
     {
-        std::lock_guard lock(mutex_);
+        std::lock_guard<std::mutex> lock(mutex_);
         auto it = values_.find(name);
         if (it == values_.end())
             return {};
@@ -19608,69 +19707,192 @@ namespace authlyx
     }
     AUTHLYX_INLINE void memory_store::save(const std::string &name, const std::string &v)
     {
-        std::lock_guard lock(mutex_);
+        std::lock_guard<std::mutex> lock(mutex_);
         values_[name] = v;
     }
     AUTHLYX_INLINE void memory_store::remove(const std::string &name)
     {
-        std::lock_guard lock(mutex_);
+        std::lock_guard<std::mutex> lock(mutex_);
         values_.erase(name);
     }
-    AUTHLYX_INLINE windows_protected_store::windows_protected_store(std::filesystem::path path)
-        : directory_(std::filesystem::absolute(path))
+#ifdef _WIN32
+    namespace detail
     {
-#ifndef _WIN32
-        throw error("STORAGE_UNAVAILABLE", "Supply a platform-protected store.", "storage");
-#endif
-        std::filesystem::create_directories(directory_);
+        AUTHLYX_INLINE std::wstring store_wide(const std::string &value)
+        {
+            if (value.empty())
+                return std::wstring();
+            int size = MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()),
+                                           nullptr, 0);
+            if (size <= 0)
+                throw error("STORAGE_UNAVAILABLE", "Could not open protected storage.", "storage");
+            std::wstring out(static_cast<std::size_t>(size), L'\0');
+            MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), &out[0],
+                                size);
+            return out;
+        }
+        struct file_handle
+        {
+            HANDLE value;
+            explicit file_handle(HANDLE handle) : value(handle)
+            {
+            }
+            ~file_handle()
+            {
+                if (value != INVALID_HANDLE_VALUE)
+                    CloseHandle(value);
+            }
+            file_handle(const file_handle &) = delete;
+            file_handle &operator=(const file_handle &) = delete;
+        };
+        AUTHLYX_INLINE bool is_separator(wchar_t c)
+        {
+            return c == L'\\' || c == L'/';
+        }
+        AUTHLYX_INLINE void create_directories(const std::wstring &full)
+        {
+            std::size_t first = 0;
+            if (full.size() >= 2 && full[1] == L':')
+                first = 3;
+            else if (full.size() >= 2 && is_separator(full[0]) && is_separator(full[1]))
+            {
+                std::size_t server = full.find_first_of(L"\\/", 2);
+                std::size_t share =
+                    server == std::wstring::npos ? server : full.find_first_of(L"\\/", server + 1);
+                first = share == std::wstring::npos ? full.size() : share + 1;
+            }
+            for (std::size_t i = first; i <= full.size(); ++i)
+            {
+                if (i != full.size() && !is_separator(full[i]))
+                    continue;
+                std::wstring part = full.substr(0, i);
+                if (part.size() <= first)
+                    continue;
+                DWORD attributes = GetFileAttributesW(part.c_str());
+                if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY))
+                    continue;
+                if (!CreateDirectoryW(part.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
+                    throw error("STORAGE_UNAVAILABLE", "Could not open protected storage.", "storage");
+            }
+        }
     }
-    AUTHLYX_INLINE std::filesystem::path windows_protected_store::file(const std::string &name) const
+    AUTHLYX_INLINE windows_protected_store::windows_protected_store(std::wstring path)
     {
-        return directory_ / (hash(name) + ".dat");
+        if (path.empty())
+            throw error("STORAGE_UNAVAILABLE", "Could not open protected storage.", "storage");
+        DWORD size = GetFullPathNameW(path.c_str(), 0, nullptr, nullptr);
+        if (!size)
+            throw error("STORAGE_UNAVAILABLE", "Could not open protected storage.", "storage");
+        std::wstring full(size, L'\0');
+        size = GetFullPathNameW(path.c_str(), size, &full[0], nullptr);
+        if (!size || size >= full.size())
+            throw error("STORAGE_UNAVAILABLE", "Could not open protected storage.", "storage");
+        full.resize(size);
+        while (full.size() > 3 && is_separator(full[full.size() - 1]))
+            full.erase(full.size() - 1);
+        directory_ = full;
+        create_directories(full);
     }
-    AUTHLYX_INLINE std::optional<std::string> windows_protected_store::load(const std::string &name)
+    AUTHLYX_INLINE windows_protected_store::windows_protected_store(const std::string &path)
+        : windows_protected_store(store_wide(path))
     {
-        auto path = file(name);
-        if (!std::filesystem::exists(path))
-            return {};
-        if (std::filesystem::file_size(path) > 1048576)
+    }
+    AUTHLYX_INLINE windows_protected_store::windows_protected_store(const char *path)
+        : windows_protected_store(std::string(path ? path : ""))
+    {
+    }
+    AUTHLYX_INLINE std::wstring windows_protected_store::file(const std::string &name) const
+    {
+        return directory_ + L"\\" + store_wide(hash(name) + ".dat");
+    }
+    AUTHLYX_INLINE optional<std::string> windows_protected_store::load(const std::string &name)
+    {
+        std::wstring path = file(name);
+        file_handle handle(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+        if (handle.value == INVALID_HANDLE_VALUE)
+        {
+            DWORD code = GetLastError();
+            if (code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND)
+                return optional<std::string>();
+            throw error("STORAGE_INVALID", "Could not read protected state.", "storage");
+        }
+        LARGE_INTEGER length;
+        if (!GetFileSizeEx(handle.value, &length))
+            throw error("STORAGE_INVALID", "Could not read protected state.", "storage");
+        if (length.QuadPart > 1048576)
             throw error("STORAGE_INVALID", "Protected state is too large.", "storage");
-        std::ifstream stream(path, std::ios::binary);
-        std::string bytes((std::istreambuf_iterator<char>(stream)), {});
+        std::string bytes(static_cast<std::size_t>(length.QuadPart), '\0');
+        DWORD read = 0;
+        if (!bytes.empty() &&
+            (!ReadFile(handle.value, &bytes[0], static_cast<DWORD>(bytes.size()), &read, nullptr) ||
+             read != bytes.size()))
+            throw error("STORAGE_INVALID", "Could not read protected state.", "storage");
         return protect(name, bytes, false);
     }
     AUTHLYX_INLINE void windows_protected_store::save(const std::string &name, const std::string &value)
     {
-        auto path = file(name), temp = path;
-        auto bytes = random(8);
-        temp += hex(reinterpret_cast<const unsigned char *>(bytes.data()), bytes.size()) + ".tmp";
+        std::wstring path = file(name);
+        std::string bytes = random(8);
+        std::wstring temp =
+            path + store_wide(hex(reinterpret_cast<const unsigned char *>(bytes.data()), bytes.size()) +
+                              ".tmp");
         try
         {
-            std::ofstream stream(temp, std::ios::binary | std::ios::trunc);
             std::string encrypted = protect(name, value, true);
-            stream.write(encrypted.data(), encrypted.size());
-            stream.flush();
-            if (!stream)
-                throw error("STORAGE_INVALID", "Could not save protected state.", "storage");
-            stream.close();
-#ifdef _WIN32
+            {
+                file_handle handle(CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                               FILE_ATTRIBUTE_NORMAL, nullptr));
+                DWORD written = 0;
+                if (handle.value == INVALID_HANDLE_VALUE ||
+                    (!encrypted.empty() &&
+                     (!WriteFile(handle.value, encrypted.data(), static_cast<DWORD>(encrypted.size()),
+                                 &written, nullptr) ||
+                      written != encrypted.size())) ||
+                    !FlushFileBuffers(handle.value))
+                    throw error("STORAGE_INVALID", "Could not save protected state.", "storage");
+            }
             if (!MoveFileExW(temp.c_str(), path.c_str(),
                              MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
                 throw error("STORAGE_INVALID", "Could not replace protected state.", "storage");
-#else
-            std::filesystem::rename(temp, path);
-#endif
         }
         catch (...)
         {
-            std::filesystem::remove(temp);
+            DeleteFileW(temp.c_str());
             throw;
         }
     }
     AUTHLYX_INLINE void windows_protected_store::remove(const std::string &name)
     {
-        std::filesystem::remove(file(name));
+        DeleteFileW(file(name).c_str());
     }
+#else
+    AUTHLYX_INLINE windows_protected_store::windows_protected_store(const std::string &path)
+        : directory_(path)
+    {
+        throw error("STORAGE_UNAVAILABLE", "Supply a platform-protected store.", "storage");
+    }
+    AUTHLYX_INLINE windows_protected_store::windows_protected_store(const char *path)
+        : windows_protected_store(std::string(path ? path : ""))
+    {
+    }
+    AUTHLYX_INLINE std::string windows_protected_store::file(const std::string &name) const
+    {
+        return directory_ + "/" + hash(name) + ".dat";
+    }
+    AUTHLYX_INLINE optional<std::string> windows_protected_store::load(const std::string &)
+    {
+        throw error("STORAGE_UNAVAILABLE", "Supply a platform-protected store.", "storage");
+    }
+    AUTHLYX_INLINE void windows_protected_store::save(const std::string &, const std::string &)
+    {
+        throw error("STORAGE_UNAVAILABLE", "Supply a platform-protected store.", "storage");
+    }
+    AUTHLYX_INLINE void windows_protected_store::remove(const std::string &)
+    {
+        throw error("STORAGE_UNAVAILABLE", "Supply a platform-protected store.", "storage");
+    }
+#endif
 
     struct AuthlyX::impl : std::enable_shared_from_this<AuthlyX::impl>
     {
@@ -19747,7 +19969,7 @@ namespace authlyx
         }
         void queue(std::function<void()> fn)
         {
-            std::lock_guard lock(event_gate);
+            std::lock_guard<std::mutex> lock(event_gate);
             events.push_back(std::move(fn));
         }
         void offer_update(const json &data, const std::string &code, const std::string &message)
@@ -19791,7 +20013,7 @@ namespace authlyx
         {
             std::string title, text, url;
             {
-                std::lock_guard lock(gate);
+                std::lock_guard<std::mutex> lock(gate);
                 title.swap(prompt_title);
                 text.swap(prompt_text);
                 url.swap(prompt_url);
@@ -19804,7 +20026,7 @@ namespace authlyx
                 int size = MultiByteToWideChar(CP_UTF8, 0, value.c_str(), -1, nullptr, 0);
                 std::wstring out(size > 0 ? size : 1, L'\0');
                 if (size > 0)
-                    MultiByteToWideChar(CP_UTF8, 0, value.c_str(), -1, out.data(), size);
+                    MultiByteToWideChar(CP_UTF8, 0, value.c_str(), -1, &out[0], size);
                 out.resize(wcslen(out.c_str()));
                 return out;
             };
@@ -19828,7 +20050,7 @@ namespace authlyx
         {
             std::vector<std::function<void()>> pending;
             {
-                std::lock_guard lock(event_gate);
+                std::lock_guard<std::mutex> lock(event_gate);
                 pending.swap(events);
             }
             for (auto &fn : pending)
@@ -20153,8 +20375,8 @@ namespace authlyx
                 if (data.contains(field))
                     userData[field] = data[field];
             }
-            heartbeat_seconds = std::clamp(data.value("heartbeatSeconds", 600.0), 1.0, 3600.0);
-            jitter_seconds = std::clamp(data.value("jitterSeconds", 15.0), 0.0, 15.0);
+            heartbeat_seconds = (std::min)((std::max)(data.value("heartbeatSeconds", 600.0), 1.0), 3600.0);
+            jitter_seconds = (std::min)((std::max)(data.value("jitterSeconds", 15.0), 0.0), 15.0);
         }
         result check(stop_token cancel)
         {
@@ -20206,7 +20428,7 @@ namespace authlyx
             token = str(r.data, "token");
             session_id = str(r.data, "sessionId");
             userData = r.data["identity"];
-            for (auto pair : {std::pair{"SID", "systemId"},
+            for (auto pair : {std::pair<const char *, const char *>{"SID", "systemId"},
                               {"Email", "email"},
                               {"Plan", "plan"},
                               {"ExpiryDate", "expiry"},
@@ -20339,7 +20561,7 @@ namespace authlyx
                 {
                     while (!disposed)
                     {
-                        std::unique_lock lock(schedule_gate);
+                        std::unique_lock<std::mutex> lock(schedule_gate);
                         condition.wait(lock, [this] { return disposed || active; });
                         if (disposed)
                             return;
@@ -20357,7 +20579,7 @@ namespace authlyx
                         try
                         {
                             {
-                                std::lock_guard call(gate);
+                                std::lock_guard<std::mutex> call(gate);
                                 if (!disposed && active)
                                     check({});
                             }
@@ -20384,7 +20606,7 @@ namespace authlyx
                 else
                     worker.join();
             }
-            std::lock_guard lock(gate);
+            std::lock_guard<std::mutex> lock(gate);
             token.clear();
             userData = json::object();
             deadline = 0;
@@ -20403,13 +20625,13 @@ namespace authlyx
     {
         auto shared = impl_;
         return std::async(std::launch::async,
-                          [shared, fn = std::move(fn), cancel]
+                          [shared, fn, cancel]
                           {
                               try
                               {
                                   result r;
                                   {
-                                      std::lock_guard lock(shared->gate);
+                                      std::lock_guard<std::mutex> lock(shared->gate);
                                       if (shared->disposed || cancel.stop_requested())
                                           throw error("REQUEST_CANCELLED",
                                                       "The request was cancelled.", "cancelled");
@@ -20460,7 +20682,7 @@ namespace authlyx
     }
     AUTHLYX_INLINE std::future<result> AuthlyX::login(std::string u, std::string p, stop_token c)
     {
-        return execute([u = std::move(u), p = std::move(p)](impl &s, stop_token c)
+        return execute([u, p](impl &s, stop_token c)
                        { return s.login("user", u, p, "", c); }, c);
     }
     AUTHLYX_INLINE std::future<result> AuthlyX::login(std::string key, stop_token c)
@@ -20469,7 +20691,7 @@ namespace authlyx
     }
     AUTHLYX_INLINE std::future<result> AuthlyX::licenseLogin(std::string key, stop_token c)
     {
-        return execute([key = std::move(key)](impl &s, stop_token c)
+        return execute([key](impl &s, stop_token c)
                        { return s.login("license", "", "", key, c); }, c);
     }
     AUTHLYX_INLINE std::future<result> AuthlyX::deviceLogin(stop_token c)
@@ -20487,21 +20709,21 @@ namespace authlyx
     }
     AUTHLYX_INLINE json AuthlyX::userData() const
     {
-        std::lock_guard lock(impl_->gate);
+        std::lock_guard<std::mutex> lock(impl_->gate);
         return impl_->userData;
     }
     AUTHLYX_INLINE std::future<result> AuthlyX::registerUser(std::string u, std::string p, std::string k,
                                                      stop_token c)
     {
         return execute(
-            [u = std::move(u), p = std::move(p), k = std::move(k)](impl &s, stop_token c)
+            [u, p, k](impl &s, stop_token c)
             { return s.login("register", u, p, k, c); }, c);
     }
     AUTHLYX_INLINE std::future<result> AuthlyX::changePassword(std::string p, std::string n,
                                                        stop_token c)
     {
         return execute(
-            [p = std::move(p), n = std::move(n)](impl &s, stop_token c)
+            [p, n](impl &s, stop_token c)
             {
                 return s.protected_call("/v3/account/password",
                                         json{{"currentPassword", p}, {"newPassword", n}}, false, c);
@@ -20511,13 +20733,13 @@ namespace authlyx
     AUTHLYX_INLINE std::future<result> AuthlyX::redeemLicense(std::string k, stop_token c)
     {
         return execute(
-            [k = std::move(k)](impl &s, stop_token c)
+            [k](impl &s, stop_token c)
             { return s.protected_call("/v3/licenses/redeem", json{{"licenseKey", k}}, false, c); },
             c);
     }
     AUTHLYX_INLINE std::future<result> AuthlyX::log(std::string m, stop_token c)
     {
-        return execute([m = std::move(m)](impl &s, stop_token c)
+        return execute([m](impl &s, stop_token c)
                        { return s.protected_call("/v3/logs/add", json{{"message", m}}, false, c); },
                        c);
     }
@@ -20531,7 +20753,7 @@ namespace authlyx
                                                        stop_token c)
     {
         return execute(
-            [name = std::move(name), value = std::move(value)](impl &s, stop_token cancel)
+            [name, value](impl &s, stop_token cancel)
             {
                 return s.protected_call("/v3/data/set", json{{"name", name}, {"value", value}},
                                         false, cancel);
@@ -20547,7 +20769,7 @@ namespace authlyx
     AUTHLYX_INLINE std::future<result> AuthlyX::getFeature(std::string name, stop_token c)
     {
         return execute(
-            [name = std::move(name)](impl &s, stop_token cancel)
+            [name](impl &s, stop_token cancel)
             { return s.protected_call("/v3/features/get", json{{"name", name}}, true, cancel); },
             c);
     }
@@ -20560,13 +20782,13 @@ namespace authlyx
     AUTHLYX_INLINE std::future<result> AuthlyX::getMetadata(std::string key, stop_token c)
     {
         return execute(
-            [key = std::move(key)](impl &s, stop_token cancel)
+            [key](impl &s, stop_token cancel)
             { return s.protected_call("/v3/metadata/get", json{{"key", key}}, true, cancel); }, c);
     }
     AUTHLYX_INLINE std::future<result> AuthlyX::checkMetadata(std::string key, stop_token c)
     {
         return execute(
-            [key = std::move(key)](impl &s, stop_token cancel)
+            [key](impl &s, stop_token cancel)
             { return s.protected_call("/v3/metadata/check", json{{"key", key}}, true, cancel); },
             c);
     }
@@ -20574,7 +20796,7 @@ namespace authlyx
                                                     stop_token c)
     {
         return execute(
-            [event_name = std::move(event_name), data = std::move(data)](impl &s,
+            [event_name, data](impl &s,
                                                                          stop_token cancel)
             {
                 return s.protected_call("/v3/webhooks/send",
@@ -20585,7 +20807,7 @@ namespace authlyx
     AUTHLYX_INLINE std::future<result> AuthlyX::setMetadata(std::string key, json value, stop_token c)
     {
         return execute(
-            [key = std::move(key), value = std::move(value)](impl &s, stop_token c)
+            [key, value](impl &s, stop_token c)
             {
                 return s.protected_call("/v3/metadata/set", json{{"key", key}, {"value", value}},
                                         false, c);
@@ -20595,7 +20817,7 @@ namespace authlyx
     AUTHLYX_INLINE std::future<result> AuthlyX::checkFeature(std::string name, stop_token c)
     {
         return execute(
-            [name = std::move(name)](impl &s, stop_token c)
+            [name](impl &s, stop_token c)
             { return s.protected_call("/v3/features/check", json{{"name", name}}, true, c); }, c);
     }
     AUTHLYX_INLINE std::future<void> complete(std::future<result> operation,
@@ -20603,13 +20825,14 @@ namespace authlyx
     {
         if (!callback)
             throw std::invalid_argument("A completion callback is required.");
+        std::shared_future<result> pending = operation.share();
         std::packaged_task<void()> task(
-            [operation = std::move(operation), callback = std::move(callback)]() mutable
+            [pending, callback]() mutable
             {
                 result value;
                 try
                 {
-                    value = operation.get();
+                    value = pending.get();
                 }
                 catch (const error &failure)
                 {
@@ -20653,19 +20876,19 @@ namespace authlyx
                                                 std::function<void(result)> callback,
                                                 stop_token cancel)
     {
-        return complete(getScript(std::move(name), std::nullopt, cancel), std::move(callback));
+        return complete(getScript(std::move(name), nullopt, cancel), std::move(callback));
     }
     AUTHLYX_INLINE std::future<result> AuthlyX::getVariable(std::string name, stop_token c)
     {
-        return execute([name = std::move(name)](impl &s, stop_token c)
+        return execute([name](impl &s, stop_token c)
                        { return s.protected_call("/v3/data/get", json{{"name", name}}, true, c); },
                        c);
     }
-    AUTHLYX_INLINE std::future<result> AuthlyX::getScript(std::string name, std::optional<int> revision,
+    AUTHLYX_INLINE std::future<result> AuthlyX::getScript(std::string name, optional<int> revision,
                                                   stop_token c)
     {
         return execute(
-            [name = std::move(name), revision](impl &s, stop_token c)
+            [name, revision](impl &s, stop_token c)
             {
                 json data = {{"name", name}};
                 if (revision)
@@ -20746,7 +20969,7 @@ namespace authlyx
     }
     AUTHLYX_INLINE bool AuthlyX::hasAccess()
     {
-        std::lock_guard lock(impl_->gate);
+        std::lock_guard<std::mutex> lock(impl_->gate);
         if (impl_->disposed || impl_->logging_out)
             return false;
         return (!impl_->token.empty() && impl_->deadline > impl_->now()) ||
@@ -20754,7 +20977,7 @@ namespace authlyx
     }
     AUTHLYX_INLINE bool AuthlyX::hasOfflineAccess()
     {
-        std::lock_guard lock(impl_->gate);
+        std::lock_guard<std::mutex> lock(impl_->gate);
         return impl_->offline_available();
     }
     AUTHLYX_INLINE std::future<result> AuthlyX::logout(stop_token c)
@@ -20837,13 +21060,12 @@ namespace authlyx
         o.allow_local_http = true;
 #ifdef _WIN32
         std::wstring local(32768, L'\0');
-        DWORD size = GetEnvironmentVariableW(L"LOCALAPPDATA", local.data(),
+        DWORD size = GetEnvironmentVariableW(L"LOCALAPPDATA", &local[0],
                                              static_cast<DWORD>(local.size()));
         if (!size || size >= local.size())
             throw error("STORAGE_UNAVAILABLE", "LOCALAPPDATA is unavailable.", "storage");
         local.resize(size);
-        o.storage = std::make_shared<windows_protected_store>(std::filesystem::path(local) /
-                                                              "AuthlyX" / "v3");
+        o.storage = std::make_shared<windows_protected_store>(local + L"\\AuthlyX\\v3");
 #else
         throw error("STORAGE_UNAVAILABLE", "Supply a platform-protected store through options.",
                     "storage");

@@ -147,8 +147,8 @@ static void showList(const std::string &heading, const json &values, const char 
     if (!values.is_object() || values.empty())
         std::cout << "  " << empty << '\n';
     else
-        for (auto &[key, value] : values.items())
-            row(key, text(value));
+        for (auto it = values.begin(); it != values.end(); ++it)
+            row(it.key(), text(it.value()));
 }
 
 int main()

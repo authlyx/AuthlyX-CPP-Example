@@ -7,7 +7,8 @@ Full documentation: https://docs.authlyx.dev
 ## Requirements
 
 - Windows 7 SP1 or newer with current updates, 64-bit or 32-bit
-- Any C++17 compiler: Visual Studio 2019 or newer, clang-cl or MinGW-w64
+- Any C++11 compiler: Visual Studio 2015 or newer (any platform toolset from v140 on), clang-cl or MinGW-w64
+- Windows SDK 8.1 or 10
 
 That is all. `AuthlyX.h` is the whole SDK. It uses the HTTPS, hashing and protected-storage functions built into Windows (WinHTTP, CNG and DPAPI) and links them by itself, so there is nothing to install and your exe needs no extra DLLs. JSON support (nlohmann/json 3.12.0, MIT) is included in the file. If your project already has nlohmann/json on its include path, the SDK uses your copy instead.
 
@@ -44,18 +45,16 @@ int main()
     auto connected = app.initialize().get();
     if (!connected.ok())
     {
-        std::cout << connected.message << '
-';
+        std::cout << connected.message << '\n';
         return 1;
     }
 
     auto signedIn = app.login("YOUR_LICENSE_KEY").get();
-    std::cout << signedIn.message << '
-';
+    std::cout << signedIn.message << '\n';
 }
 ```
 
-If Visual Studio says the header needs C++17, open **Project > Properties > C/C++ > Language** and set **C++ Language Standard** to **ISO C++17** or newer. With MinGW, add `-lwinhttp -lbcrypt -lcrypt32 -ladvapi32 -luser32 -lshell32` when linking.
+The header works with any C++ Language Standard setting, any platform toolset from Visual Studio 2015 (v140) onward and Windows SDK 8.1 or 10, so you can drop it into an existing project without changing its settings. With MinGW, add `-std=c++11` or newer, and add `-lwinhttp -lbcrypt -lcrypt32 -ladvapi32 -luser32 -lshell32` when linking.
 
 On Linux and macOS the same header uses OpenSSL 3 and libcurl instead, and you pass your own system ID and protected store through `authlyx::options`.
 
