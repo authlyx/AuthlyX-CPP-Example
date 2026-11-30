@@ -1,8 +1,8 @@
 build/
 x64/
+bin/
+obj/
 .vs/
 *.user
 build.cmd
-AuthlyX-CPP-Example.sln
-AuthlyX-CPP-Example/AuthlyX-CPP-Example.vcxproj
 include/

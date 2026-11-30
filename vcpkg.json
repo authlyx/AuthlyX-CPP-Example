@@ -1,1 +1,1 @@
-{"name":"authlyx","version-semver":"3.0.0","dependencies":["openssl","curl","nlohmann-json"]}
+{"name":"authlyx","version-semver":"3.1.0","dependencies":[{"name":"openssl","platform":"!windows"},{"name":"curl","platform":"!windows"}]}

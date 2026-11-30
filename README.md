@@ -1,37 +1,37 @@
 # AuthlyX C++ SDK
 
-Official C++ SDK and console example for AuthlyX V3 (3.0.0 beta).
+Official C++ SDK and console example for AuthlyX V3 (3.1).
 
 Full documentation: https://docs.authlyx.dev
 
 ## Requirements
 
-- Windows, 64-bit
-- A C++20 compiler (Visual Studio 2022 or newer)
-- OpenSSL 3, libcurl and nlohmann/json
+- Windows 7 SP1 or newer with current updates, 64-bit or 32-bit
+- Any C++17 compiler: Visual Studio 2019 or newer, clang-cl or MinGW-w64
 
-The easiest way to get the libraries is [vcpkg](https://vcpkg.io). The `vcpkg.json` in this repo lists them, so vcpkg installs them for you during the build.
+That is all. `AuthlyX.h` is the whole SDK. It uses the HTTPS, hashing and protected-storage functions built into Windows (WinHTTP, CNG and DPAPI) and links them by itself, so there is nothing to install and your exe needs no extra DLLs. JSON support (nlohmann/json 3.12.0, MIT) is included in the file. If your project already has nlohmann/json on its include path, the SDK uses your copy instead.
 
-## Build the example
+## Run the example
 
-```bat
-git clone https://github.com/authlyx/AuthlyX-CPP-Example.git
-cd AuthlyX-CPP-Example
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static
-cmake --build build --config Release
-```
-
-Before you build, open `AuthlyX-CPP-Example/main.cpp` and put your app key and version where the app is created:
+1. Clone or download this repository.
+2. Open `AuthlyX-CPP-Example/main.cpp` and put your app key and version where the app is created:
 
 ```cpp
 AuthlyX app("YOUR_APP_KEY", "1.0.0");
 ```
 
-You can find the app key under your app's credentials in the [dashboard](https://dash.authlyx.dev).
+3. Open `AuthlyX-CPP-Example.sln` in Visual Studio and press **F5**.
+
+You can find the app key under your app's credentials in the [dashboard](https://dash.authlyx.dev). CMake works too:
+
+```bat
+cmake -S . -B build
+cmake --build build --config Release
+```
 
 ## Add it to your own project
 
-Copy `AuthlyX.h` into your project and include it:
+Copy `AuthlyX.h` next to your source files and include it:
 
 ```cpp
 #include "AuthlyX.h"
@@ -44,16 +44,20 @@ int main()
     auto connected = app.initialize().get();
     if (!connected.ok())
     {
-        std::cout << connected.message << '\n';
+        std::cout << connected.message << '
+';
         return 1;
     }
 
     auto signedIn = app.login("YOUR_LICENSE_KEY").get();
-    std::cout << signedIn.message << '\n';
+    std::cout << signedIn.message << '
+';
 }
 ```
 
-Link OpenSSL, libcurl, nlohmann/json, `crypt32` and `advapi32`. If you use CMake, the `CMakeLists.txt` here shows how.
+If Visual Studio says the header needs C++17, open **Project > Properties > C/C++ > Language** and set **C++ Language Standard** to **ISO C++17** or newer. With MinGW, add `-lwinhttp -lbcrypt -lcrypt32 -ladvapi32 -luser32 -lshell32` when linking.
+
+On Linux and macOS the same header uses OpenSSL 3 and libcurl instead, and you pass your own system ID and protected store through `authlyx::options`.
 
 Every call returns a `std::future`. Calling `.get()` waits for the reply, so in a GUI app do that on a worker thread and not on the UI thread. Most methods also take a callback if you prefer that style.
 
@@ -123,6 +127,10 @@ Once someone is signed in, `saveOfflineAccess()` stores a signed permit on that 
 ## Errors
 
 A failed call gives you a `code` and a `message` you can show to the user. `initialize()` returns a result even without internet. Other calls throw `authlyx::error` for network problems and setup errors, so wrap them in `try`. All codes are listed in [Errors](https://docs.authlyx.dev/api-reference/errors).
+
+## Coming from 3.0
+
+Replace `AuthlyX.h` with this one and remove OpenSSL, libcurl, nlohmann/json and vcpkg from your project, plus any `libcurl.dll`, `libcrypto-3-x64.dll`, `libssl-3-x64.dll` or `zlib1.dll` next to your exe. Your code does not change. Cancellation tokens are `authlyx::stop_source` / `authlyx::stop_token`, which are the standard `std::` types on C++20.
 
 ## Coming from 2.4
 
