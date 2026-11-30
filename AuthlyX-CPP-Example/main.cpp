@@ -95,14 +95,9 @@ static std::string text(const json &value)
     return value.dump();
 }
 
-static std::string date(const json &value, bool withTime)
+static std::string text(const std::string &value)
 {
-    if (!value.is_string() || value.get<std::string>().empty())
-        return "-";
-    auto s = value.get<std::string>();
-    if (!withTime || s.size() < 16)
-        return s.substr(0, 10);
-    return s.substr(0, 10) + " " + s.substr(11, 5) + " UTC";
+    return value.empty() ? "-" : value;
 }
 
 static void row(const std::string &label, const std::string &value)
@@ -110,35 +105,38 @@ static void row(const std::string &label, const std::string &value)
     std::cout << "  " << std::left << std::setw(16) << label << value << '\n';
 }
 
-static std::string displayName(const json &user)
+static std::string displayName(const authlyx::user_data &user)
 {
-    return text(user.value("name", json()));
+    if (!user.Username.empty())
+        return user.Username;
+    if (!user.LicenseKey.empty())
+        return user.LicenseKey;
+    return text(user["name"]);
 }
 
-static std::string expiry(const json &user)
+static std::string remaining(const authlyx::user_data &user)
 {
-    auto value = user.value("expiry", json());
-    return value.is_null() ? "Never" : date(value, false);
+    if (user.IsLifetime)
+        return "Lifetime";
+    return user.ExpiryDate + " (" + std::to_string(user.DaysLeft) + "D left)";
 }
 
-static void showAccount(const json &user)
+static void showAccount(const authlyx::user_data &user)
 {
     title("Account details");
-    auto type = user.value("type", std::string());
-    row(type == "license" ? "License key" : type == "device" ? "Device" : "Username",
+    row(user.LoginType == "license" ? "License key" : user.LoginType == "device" ? "Device" : "Username",
         displayName(user));
-    if (type != "license" && user.contains("licenseKey") && !user["licenseKey"].is_null())
-        row("License key", text(user["licenseKey"]));
-    row("Email", text(user.value("email", json())));
-    row("Plan", text(user.value("plan", json())));
-    row("Expires", expiry(user));
-    auto limit = user.value("deviceLimit", json());
-    row("Device limit", limit.is_number() && limit.get<int>() == 0 ? "Unlimited" : text(limit));
-    row("Registered", date(user.value("registeredAt", json()), true));
-    row("Last sign-in", date(user.value("lastLogin", json()), true));
-    row("System ID", text(user.value("systemId", json())));
-    row("IP address", text(user.value("ipAddress", json())));
-    row("Country", text(user.value("country", json())));
+    if (user.LoginType != "license" && !user.LicenseKey.empty())
+        row("License key", user.LicenseKey);
+    row("Email", text(user.Email));
+    row("Plan", text(user.Plan));
+    row("Expires", remaining(user));
+    row("Device limit", user.DeviceLimit == 0 ? "Unlimited" : std::to_string(user.DeviceLimit));
+    row("Registered", text(user.RegisteredAt));
+    row("Last sign-in", text(user.LastLogin));
+    row("System ID", text(user.SID));
+    row("IP address", text(user.IpAddress));
+    row("Country", text(user.Country));
 }
 
 static void showList(const std::string &heading, const json &values, const char *empty)
@@ -215,8 +213,8 @@ int main()
             }
 
             auto user = app.userData();
-            title("Signed in as " + displayName(user) + "  |  " + text(user.value("plan", json())) +
-                  " plan  |  Expires " + expiry(user));
+            title("Signed in as " + displayName(user) + "  |  " + text(user.Plan) + " plan  |  " +
+                  remaining(user));
             if (!notice.empty())
                 std::cout << notice << "\n\n";
             notice.clear();

@@ -18256,6 +18256,53 @@ namespace authlyx
             return data.template get<T>();
         }
     };
+    struct user_data
+    {
+        std::string Id, LoginType, Username, Email, LicenseKey, SID, Hwid, Plan, Subscription,
+            IpAddress, Country, ExpiryDate, RegisteredAt, LastLogin;
+        bool IsLifetime = false;
+        int DaysLeft = 0, DeviceLimit = 0;
+        std::vector<std::string> Features;
+        json Metadata = json::object(), FeatureValues = json::object(), raw = json::object();
+        bool empty() const
+        {
+            return raw.empty();
+        }
+        explicit operator bool() const
+        {
+            return !raw.empty();
+        }
+        operator const json &() const
+        {
+            return raw;
+        }
+        bool is_object() const
+        {
+            return raw.is_object();
+        }
+        bool contains(const std::string &key) const
+        {
+            return raw.find(key) != raw.end();
+        }
+        const json &operator[](const std::string &key) const
+        {
+            static const json missing;
+            auto it = raw.find(key);
+            return it == raw.end() ? missing : *it;
+        }
+        const json &operator[](const char *key) const
+        {
+            return (*this)[std::string(key)];
+        }
+        template <class T> T value(const std::string &key, const T &fallback) const
+        {
+            return raw.value(key, fallback);
+        }
+        std::string value(const std::string &key, const char *fallback) const
+        {
+            return raw.value(key, std::string(fallback));
+        }
+    };
     class protected_store
     {
       public:
@@ -18320,7 +18367,7 @@ namespace authlyx
         ~AuthlyX();
         AuthlyX(const AuthlyX &) = delete;
         AuthlyX &operator=(const AuthlyX &) = delete;
-        json userData() const;
+        user_data userData() const;
         std::future<result> registerUser(std::string, std::string, std::string,
                                          stop_token = {});
         std::future<result> changePassword(std::string, std::string, stop_token = {});
@@ -20707,10 +20754,108 @@ namespace authlyx
     {
         return checkSession(c);
     }
-    AUTHLYX_INLINE json AuthlyX::userData() const
+    namespace detail
     {
-        std::lock_guard<std::mutex> lock(impl_->gate);
-        return impl_->userData;
+        AUTHLYX_INLINE std::string field_text(const json &data, const char *key)
+        {
+            auto it = data.find(key);
+            return it != data.end() && it->is_string() ? it->get<std::string>() : std::string();
+        }
+        AUTHLYX_INLINE bool iso_milliseconds(const std::string &value, long long &out)
+        {
+            static const char shape[] = "0000-00-00T00:00:00";
+            if (value.size() < sizeof shape - 1)
+                return false;
+            for (std::size_t i = 0; i + 1 < sizeof shape; ++i)
+                if (shape[i] == '0' ? value[i] < '0' || value[i] > '9' : value[i] != shape[i])
+                    return false;
+            auto number = [&value](std::size_t at, std::size_t length) -> int
+            {
+                int result = 0;
+                for (std::size_t i = at; i < at + length; ++i)
+                    result = result * 10 + (value[i] - '0');
+                return result;
+            };
+            int y = number(0, 4), mo = number(5, 2), d = number(8, 2), h = number(11, 2),
+                mi = number(14, 2), s = number(17, 2);
+            if (mo < 1 || mo > 12 || d < 1 || d > 31)
+                return false;
+            y -= mo <= 2;
+            long long era = (y >= 0 ? y : y - 399) / 400;
+            long long yoe = y - era * 400;
+            long long doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+            long long days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+            out = ((days * 24 + h) * 60 + mi) * 60000LL + s * 1000LL;
+            return true;
+        }
+        AUTHLYX_INLINE std::string short_date(const std::string &value)
+        {
+            if (value.size() < 10 || value[4] != '-' || value[7] != '-')
+                return value;
+            return value.substr(0, 4) + "/" + value.substr(5, 2) + "/" + value.substr(8, 2);
+        }
+        AUTHLYX_INLINE user_data make_user_data(const json &data, const std::string &id,
+                                                long long now)
+        {
+            user_data u;
+            if (!data.is_object() || data.empty())
+                return u;
+            u.raw = data;
+            u.Id = id;
+            u.LoginType = field_text(data, "type");
+            std::string name = field_text(data, "name");
+            u.Username = u.LoginType == "user" ? name : std::string();
+            u.LicenseKey = field_text(data, "licenseKey");
+            if (u.LicenseKey.empty() && u.LoginType == "license")
+                u.LicenseKey = name;
+            u.Email = field_text(data, "email");
+            u.SID = u.Hwid = field_text(data, "systemId");
+            u.Plan = u.Subscription = field_text(data, "plan");
+            u.IpAddress = field_text(data, "ipAddress");
+            u.Country = field_text(data, "country");
+            u.RegisteredAt = short_date(field_text(data, "registeredAt"));
+            u.LastLogin = short_date(field_text(data, "lastLogin"));
+            auto expiry = data.find("expiry");
+            u.IsLifetime = expiry == data.end() || expiry->is_null();
+            if (u.IsLifetime)
+                u.ExpiryDate = "Lifetime";
+            else
+            {
+                std::string text = field_text(data, "expiry");
+                u.ExpiryDate = short_date(text);
+                long long ends = 0;
+                if (iso_milliseconds(text, ends) && ends > now)
+                    u.DaysLeft = static_cast<int>((ends - now + 86399999LL) / 86400000LL);
+            }
+            auto limit = data.find("deviceLimit");
+            if (limit != data.end() && limit->is_number_integer())
+                u.DeviceLimit = limit->get<int>();
+            auto features = data.find("features");
+            if (features != data.end() && features->is_array())
+                for (const auto &feature : *features)
+                    if (feature.is_string())
+                        u.Features.push_back(feature.get<std::string>());
+            auto metadata = data.find("metadata");
+            if (metadata != data.end() && metadata->is_object())
+                u.Metadata = *metadata;
+            auto values = data.find("featureValues");
+            if (values != data.end() && values->is_object())
+                u.FeatureValues = *values;
+            return u;
+        }
+    }
+    AUTHLYX_INLINE user_data AuthlyX::userData() const
+    {
+        json data;
+        std::string id;
+        long long now = 0;
+        {
+            std::lock_guard<std::mutex> lock(impl_->gate);
+            data = impl_->userData;
+            id = impl_->identity_id;
+            now = impl_->now();
+        }
+        return make_user_data(data, id, now);
     }
     AUTHLYX_INLINE std::future<result> AuthlyX::registerUser(std::string u, std::string p, std::string k,
                                                      stop_token c)

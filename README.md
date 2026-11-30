@@ -70,14 +70,17 @@ app.deviceLogin().get();
 
 Device login signs in the current Windows user without a form. The device has to be approved in your app first. See [Device login](https://docs.authlyx.dev/guides/device-login).
 
-After signing in, `app.userData()` holds the account details:
+After signing in, `app.userData()` gives you the account details with the same names as the C# SDK:
 
 ```cpp
 auto user = app.userData();
-auto username = user.value("Username", "");
-auto plan = user.value("Plan", "");
-auto expiry = user.value("ExpiryDate", "");
+std::string username = user.Username;
+std::string plan = user.Plan;
+std::string expiry = user.ExpiryDate;
+std::string daysLeft = user.IsLifetime ? "Lifetime" : std::to_string(user.DaysLeft) + "D";
 ```
+
+Each call returns a fresh copy, so it is safe from any thread and cheap enough to call every frame. Dates look like `2027/04/30`, and `ExpiryDate` is `Lifetime` for lifetime access.
 
 ## Methods
 
