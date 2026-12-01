@@ -18302,6 +18302,104 @@ namespace authlyx
         {
             return raw.value(key, std::string(fallback));
         }
+        bool HasFeature(const std::string &name) const
+        {
+            for (const auto &feature : Features)
+                if (feature == name)
+                    return true;
+            return false;
+        }
+        std::string Feature(const std::string &name, const std::string &fallback = "") const
+        {
+            return text_of(FeatureValues, name, fallback);
+        }
+        int FeatureInt(const std::string &name, int fallback = 0) const
+        {
+            return int_of(FeatureValues, name, fallback);
+        }
+        bool FeatureBool(const std::string &name, bool fallback = false) const
+        {
+            return bool_of(FeatureValues, name, fallback);
+        }
+        std::string Meta(const std::string &name, const std::string &fallback = "") const
+        {
+            return text_of(Metadata, name, fallback);
+        }
+        int MetaInt(const std::string &name, int fallback = 0) const
+        {
+            return int_of(Metadata, name, fallback);
+        }
+        bool MetaBool(const std::string &name, bool fallback = false) const
+        {
+            return bool_of(Metadata, name, fallback);
+        }
+
+      private:
+        static const json *find_in(const json &values, const std::string &name)
+        {
+            if (!values.is_object())
+                return nullptr;
+            auto it = values.find(name);
+            return it == values.end() || it->is_null() ? nullptr : &*it;
+        }
+        static std::string text_of(const json &values, const std::string &name,
+                                   const std::string &fallback)
+        {
+            const json *value = find_in(values, name);
+            if (!value)
+                return fallback;
+            if (value->is_string())
+                return value->get<std::string>();
+            if (value->is_boolean() || value->is_number())
+                return value->dump();
+            return fallback;
+        }
+        static int int_of(const json &values, const std::string &name, int fallback)
+        {
+            const json *value = find_in(values, name);
+            if (!value)
+                return fallback;
+            double number = 0;
+            if (value->is_number())
+                number = value->get<double>();
+            else if (value->is_boolean())
+                return value->get<bool>() ? 1 : 0;
+            else if (value->is_string())
+            {
+                std::string text = value->get<std::string>();
+                char *end = nullptr;
+                number = std::strtod(text.c_str(), &end);
+                if (text.empty() || end != text.c_str() + text.size())
+                    return fallback;
+            }
+            else
+                return fallback;
+            if (!(number >= -2147483648.0 && number <= 2147483647.0))
+                return fallback;
+            return static_cast<int>(number);
+        }
+        static bool bool_of(const json &values, const std::string &name, bool fallback)
+        {
+            const json *value = find_in(values, name);
+            if (!value)
+                return fallback;
+            if (value->is_boolean())
+                return value->get<bool>();
+            if (value->is_number())
+                return value->get<double>() != 0;
+            if (value->is_string())
+            {
+                std::string text = value->get<std::string>();
+                for (auto &c : text)
+                    if (c >= 'A' && c <= 'Z')
+                        c = static_cast<char>(c - 'A' + 'a');
+                if (text == "true" || text == "1" || text == "yes" || text == "on")
+                    return true;
+                if (text == "false" || text == "0" || text == "no" || text == "off")
+                    return false;
+            }
+            return fallback;
+        }
     };
     class protected_store
     {

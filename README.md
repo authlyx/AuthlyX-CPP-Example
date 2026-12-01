@@ -78,9 +78,14 @@ std::string username = user.Username;
 std::string plan = user.Plan;
 std::string expiry = user.ExpiryDate;
 std::string daysLeft = user.IsLifetime ? "Lifetime" : std::to_string(user.DaysLeft) + "D";
+
+bool aim = user.HasFeature("aim");
+std::string quality = user.Feature("quality");
+int fov = user.FeatureInt("fov", 90);
+bool vip = user.MetaBool("vip");
 ```
 
-Each call returns a fresh copy, so it is safe from any thread and cheap enough to call every frame. Dates look like `2027/04/30`, and `ExpiryDate` is `Lifetime` for lifetime access.
+Missing or wrong-type values return `""`, `0`, `false` or the fallback you pass, never an error. Each call returns a fresh copy, so it is safe from any thread and cheap enough to call every frame. Dates look like `2027/04/30`, and `ExpiryDate` is `Lifetime` for lifetime access.
 
 ## Methods
 
